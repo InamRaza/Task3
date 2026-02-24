@@ -1,0 +1,48 @@
+!pip install -q unsloth transformers accelerate bitsandbytes sentence-transformers faiss-cpu
+from unsloth import FastLanguageModel
+import torch
+
+model, tokenizer = FastLanguageModel.from_pretrained(
+    model_name = "unsloth/mistral-7b-bnb-4bit",
+    max_seq_length = 2048,
+    dtype = None,
+    load_in_4bit = True,
+)
+
+FastLanguageModel.for_inference(model)
+docs = [
+    "Artificial Intelligence is transforming industries.",
+    "RAG stands for Retrieval Augmented Generation.",
+    "Quantization reduces memory usage while maintaining performance."
+]
+from sentence_transformers import SentenceTransformer
+import faiss
+import numpy as np
+
+embedder = SentenceTransformer("all-MiniLM-L6-v2")
+
+embeddings = embedder.encode(docs)
+index = faiss.IndexFlatL2(len(embeddings[0]))
+index.add(np.array(embeddings))
+def retrieve(query, k=2):
+    q_emb = embedder.encode([query])
+    D, I = index.search(np.array(q_emb), k)
+    return [docs[i] for i in I[0]]
+def generate(query):
+    context = "\n".join(retrieve(query))
+
+    prompt = f"""
+    Use context to answer.
+
+    Context:
+    {context}
+
+    Question: {query}
+    Answer:
+    """
+
+    inputs = tokenizer(prompt, return_tensors="pt").to("cuda")
+
+    outputs = model.generate(**inputs, max_new_tokens=200)
+    return tokenizer.decode(outputs[0], skip_special_tokens=True)
+print(generate("What is RAG?"))
